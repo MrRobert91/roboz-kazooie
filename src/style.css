@@ -1,0 +1,69 @@
+@import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@600;700;800&display=swap');
+
+:root { color: #fff9e9; font-family: 'Nunito', system-ui, sans-serif; font-synthesis: none; }
+* { box-sizing: border-box; }
+html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #071d2a; }
+button { font: inherit; }
+canvas { display: block; width: 100%; height: 100%; }
+
+.screen { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; transition: opacity .7s ease, visibility .7s; }
+.screen--hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+.title-screen { background: linear-gradient(90deg, rgba(3,20,31,.96) 0%, rgba(3,20,31,.7) 35%, rgba(3,20,31,.08) 68%), url('/key-art.png') center/cover; }
+.title-content { position: absolute; left: clamp(28px, 7vw, 110px); top: 50%; translate: 0 -50%; width: min(560px, 46vw); }
+.eyebrow { margin: 0 0 8px; color: #66f4ec; font-weight: 800; letter-spacing: .28em; text-transform: uppercase; font-size: 12px; }
+h1 { margin: 0; font-family: 'Baloo 2', system-ui; font-size: clamp(56px, 8vw, 118px); line-height: .76; letter-spacing: -.06em; text-shadow: 0 7px 0 #512d29, 0 13px 30px #0009; }
+h1 span { display:block; color:#68f4ed; font-size:.78em; }
+.tagline { margin: 34px 0 26px; max-width: 430px; color:#d8e9e9; font-size: clamp(15px, 1.35vw, 20px); line-height:1.55; }
+.primary { position:relative; border:0; border-radius:999px; padding:15px 30px; color:#102b30; background:linear-gradient(#fff2a4,#ffc456); font-weight:900; letter-spacing:.04em; cursor:pointer; box-shadow:0 7px 0 #b45f32,0 12px 30px #0006; transition:transform .15s,box-shadow .15s; }
+.primary:hover { transform:translateY(-2px) scale(1.03); box-shadow:0 9px 0 #b45f32,0 16px 35px #0007; }
+.primary:active { transform:translateY(5px); box-shadow:0 2px 0 #b45f32; }
+.hint { display:block; margin-top:18px; color:#a8c2c5; font-size:12px; letter-spacing:.08em; }
+
+.hud { position:fixed; inset:0; z-index:5; pointer-events:none; opacity:0; transition:opacity .6s; }
+.hud--visible { opacity:1; }
+.hud-card { position:absolute; top:24px; border:1px solid #bffef033; background:linear-gradient(135deg,#072634dd,#0d3c46bb); backdrop-filter:blur(14px); box-shadow:0 12px 40px #00151c77, inset 0 1px #ffffff24; }
+.hud-left { left:24px; display:flex; gap:18px; padding:12px 18px; border-radius:18px 28px 18px 28px; }
+.hud-right { right:24px; width:230px; padding:14px 16px; border-radius:24px 18px 24px 18px; }
+.stat { display:flex; align-items:center; gap:9px; }
+.stat-icon { width:28px; height:28px; display:grid; place-items:center; border-radius:50%; background:#0b5260; box-shadow:inset 0 0 0 2px #79fff088; color:#fff19b; }
+.stat b { font-family:'Baloo 2'; font-size:21px; line-height:1; }
+.quest-label { color:#65efe5; font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:.19em; }
+.quest-title { display:block; margin:4px 0 9px; font-family:'Baloo 2'; font-size:17px; line-height:1.05; }
+.progress { height:7px; overflow:hidden; border-radius:10px; background:#00151caa; }
+.progress > i { display:block; width:0%; height:100%; border-radius:inherit; background:linear-gradient(90deg,#4de7df,#ffe47b); box-shadow:0 0 12px #66fff3; transition:width .5s cubic-bezier(.2,.8,.2,1); }
+.controls { position:absolute; left:24px; bottom:22px; display:flex; gap:8px; color:#d3e9e7; font-size:11px; text-transform:uppercase; letter-spacing:.1em; }
+kbd { min-width:28px; padding:5px 7px; border-radius:7px; text-align:center; background:#0a2b36cc; border:1px solid #a9fff644; box-shadow:inset 0 -2px #00151b; color:#fff; }
+.toast { position:absolute; left:50%; top:13%; translate:-50% -20px; min-width:260px; padding:14px 22px; border:1px solid #fff7c866; border-radius:999px; background:#082a35e8; text-align:center; box-shadow:0 12px 40px #0008; opacity:0; transition:.35s; }
+.toast--show { opacity:1; translate:-50% 0; }
+.toast strong { color:#ffe879; }
+.crosshair { position:absolute; left:50%; top:50%; width:5px; height:5px; translate:-50% -50%; border-radius:50%; background:#fff9; box-shadow:0 0 0 4px #123a4677; }
+.pause-screen, .win-screen { background:radial-gradient(circle at 50% 35%,#155469dd,#03141cf2 70%); backdrop-filter:blur(13px); }
+.pause-card { width:min(520px,calc(100vw - 40px)); padding:48px; border:1px solid #a8fff04a; border-radius:38px 22px 38px 22px; background:linear-gradient(145deg,#0b3543ee,#061e29ee); box-shadow:0 30px 100px #0009,inset 0 1px #ffffff2e; text-align:center; }
+.pause-card h2 { margin:0 0 24px; font:800 clamp(48px,8vw,86px)/.9 'Baloo 2'; text-shadow:0 5px #3e2828; }
+.win-card { background:linear-gradient(145deg,#124c54ee,#32233dee); }
+.win-card h2 { color:#ffea83; font-size:clamp(39px,6vw,68px); }
+.win-card p:not(.eyebrow) { margin:0 auto 28px; max-width:390px; color:#d7ece9; line-height:1.55; }
+.primary:focus-visible { outline:3px solid #6cfff1; outline-offset:5px; }
+.pause-actions { display:grid; gap:13px; justify-items:stretch; }
+.secondary { border:1px solid #9df9eb55; border-radius:999px; padding:12px 22px; color:#dcf7f2; background:#0b2b36aa; font-weight:800; cursor:pointer; }
+.secondary:hover { border-color:#9df9ebaa; background:#12404e; }
+.secondary:focus-visible { outline:3px solid #6cfff1; outline-offset:3px; }
+
+@media (max-width: 720px) {
+  .title-screen { background-position: 64% center; }
+  .title-content { left:24px; bottom:42px; top:auto; translate:none; width:calc(100% - 48px); padding:22px; border-radius:24px; background:#05202cdd; backdrop-filter:blur(12px); }
+  h1 { font-size:54px; }
+  .tagline { margin:22px 0 20px; }
+  .hud-right { top:auto; bottom:70px; right:16px; }
+  .hud-left { left:16px; top:16px; }
+  .controls { display:none; }
+}
+
+@media (max-width: 900px), (max-height: 680px) {
+  .title-content { left:clamp(22px,5vw,50px); width:min(520px,55vw); }
+  h1 { font-size:clamp(50px,9vw,74px); }
+  .tagline { margin:22px 0 19px; font-size:15px; }
+  .hint { display:none; }
+}
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior:auto!important; transition-duration:.01ms!important; animation-duration:.01ms!important; } }
