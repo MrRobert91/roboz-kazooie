@@ -1,0 +1,350 @@
+import * as THREE from 'three';
+import './style.css';
+import { CharacterController, FollowCamera, HeightFieldCollisionWorld, ProgressionTracker, type CharacterInput } from './gameplay';
+import { applyRobozWorldSceneStyle, createRobozWorld } from './world';
+import { GameAudio } from './game/Audio';
+import { Effects } from './game/Effects';
+import { Robot } from './game/Robot';
+import { Challenges } from './game/Challenges';
+
+const app = document.querySelector<HTMLElement>('#app');
+if (!app) throw new Error('Missing #app mount point.');
+
+app.innerHTML = `
+  <section class="screen title-screen" id="title-screen" aria-labelledby="game-title">
+    <div class="title-content">
+      <p class="eyebrow">A clockwork sky adventure</p>
+      <h1 id="game-title">Roboz <span>Kazooie</span></h1>
+      <p class="tagline">Wake the Skygear Atoll. Leap between cloudborne islands, recover the seven lost Gearbits, and relight the ancient signal.</p>
+      <button class="primary" id="start-button">Begin adventure</button>
+      <small class="hint">Headphones recommended · Keyboard &amp; gamepad supported</small>
+    </div>
+  </section>
+  <section class="screen pause-screen screen--hidden" id="pause-screen" aria-label="Game paused">
+    <div class="pause-card">
+      <p class="eyebrow">Systems standing by</p><h2>Paused</h2>
+      <div class="pause-actions">
+        <button class="primary" id="resume-button">Resume</button>
+        <button class="secondary" id="checkpoint-button">Restart checkpoint</button>
+        <button class="secondary" id="title-button">Return to title</button>
+      </div>
+    </div>
+  </section>
+  <section class="screen win-screen screen--hidden" id="win-screen" aria-labelledby="win-title">
+    <div class="pause-card win-card">
+      <p class="eyebrow">Signal restored</p><h2 id="win-title">Skygear sings again!</h2>
+      <p>Every Gearbit is humming in harmony. The next island is already calling.</p>
+      <button class="primary" id="restart-button">Play again</button>
+    </div>
+  </section>
+  <div class="hud" id="hud" aria-live="polite">
+    <div class="hud-card hud-left">
+      <div class="stat"><span class="stat-icon">✦</span><b id="gear-count">0 / 7</b></div>
+      <div class="stat"><span class="stat-icon">⚡</span><b id="charge">READY</b></div>
+    </div>
+    <div class="hud-card hud-right">
+      <span class="quest-label">Current objective</span><strong class="quest-title">Recover the lost Gearbits</strong>
+      <div class="progress" aria-label="Gearbit progress"><i id="progress-fill"></i></div>
+    </div>
+    <div class="controls"><kbd>WASD</kbd> move <kbd>SPACE</kbd> jump <kbd>F</kbd> pulse dash <kbd>DRAG</kbd> camera</div>
+    <div class="crosshair" aria-hidden="true"></div>
+    <div class="toast" id="toast"></div>
+  </div>`;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+app.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+applyRobozWorldSceneStyle(scene);
+addSkyDome(scene);
+scene.add(new THREE.HemisphereLight(0xd9f8ff, 0x6c4a38, 1.15));
+const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.08, 180);
+const world = createRobozWorld({ camera, quality: window.devicePixelRatio > 2.2 ? 'low' : 'high' });
+scene.add(world.group);
+
+const robot = new Robot();
+robot.root.position.copy(world.spawnPoint);
+scene.add(robot.root);
+const effects = new Effects();
+scene.add(effects.root);
+const audio = new GameAudio();
+const challenges = new Challenges();
+scene.add(challenges.root);
+
+const collisionWorld = new HeightFieldCollisionWorld({ sampleSurface: world.sampleSurface, maxStepHeight: 0.7 });
+const controller = new CharacterController(robot.root, collisionWorld, {
+  walkSpeed: 6.2,
+  sprintSpeed: 8.6,
+  jumpSpeed: 10.8,
+  events: {
+    onJump: () => { audio.jump(); effects.ring(robot.root.position.clone().add(new THREE.Vector3(0, 0.08, 0)), 0x55fff1); },
+    onLand: (impact) => { if (impact > 2) { audio.land(); robot.bounce(Math.min(0.2, impact * 0.013)); effects.burst(robot.root.position.clone().add(new THREE.Vector3(0, 0.12, 0)), 0xffdfa0, 8); } },
+  },
+});
+const followCamera = new FollowCamera(camera, { object: robot.root, focusOffset: new THREE.Vector3(0, 1.25, 0) }, {
+  distance: 9.1,
+  height: 0.5,
+  collisionObjects: () => [world.group],
+});
+followCamera.setOrbit(2.85, 0.22);
+followCamera.update(0, true);
+
+const progression = new ProgressionTracker();
+progression.registerMany(world.collectibles.map((collectible) => ({ id: collectible.id, kind: 'gear', worldId: 'skygear-atoll', value: collectible.value, required: true })));
+
+const keys = new Set<string>();
+let jumpPressed = false;
+let dashPressed = false;
+let dashCooldown = 0;
+let playing = false;
+let paused = false;
+let won = false;
+let checkpoint = world.spawnPoint.clone();
+let lastTime = performance.now();
+let elapsed = 0;
+let toastTimer = 0;
+let damageCooldown = 0;
+let gamepadJumpWasHeld = false;
+let gamepadDashWasHeld = false;
+let gamepadPauseWasHeld = false;
+let dashTimer = 0;
+const dashDirection = new THREE.Vector3();
+
+const titleScreen = byId('title-screen');
+const pauseScreen = byId('pause-screen');
+const winScreen = byId('win-screen');
+const hud = byId('hud');
+const toast = byId('toast');
+const gearCount = byId('gear-count');
+const progressFill = byId('progress-fill');
+const charge = byId('charge');
+
+byId('start-button').addEventListener('click', startGame);
+byId('resume-button').addEventListener('click', resumeGame);
+byId('checkpoint-button').addEventListener('click', () => { respawn(); resumeGame(); });
+byId('title-button').addEventListener('click', returnToTitle);
+byId('restart-button').addEventListener('click', () => window.location.reload());
+
+window.addEventListener('keydown', (event) => {
+  keys.add(event.code);
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) event.preventDefault();
+  if (event.code === 'Space' && !event.repeat) jumpPressed = true;
+  if ((event.code === 'KeyF' || event.code === 'ShiftLeft') && !event.repeat) dashPressed = true;
+  if (event.code === 'Escape' && !event.repeat && playing && !won) togglePause();
+});
+window.addEventListener('keyup', (event) => keys.delete(event.code));
+window.addEventListener('blur', () => keys.clear());
+window.addEventListener('mousemove', (event) => {
+  if (!playing || paused) return;
+  if (event.buttons === 1) followCamera.applyLookDelta(event.movementX, event.movementY);
+});
+
+window.addEventListener('resize', resize);
+document.addEventListener('visibilitychange', () => { lastTime = performance.now(); keys.clear(); });
+renderer.setAnimationLoop(frame);
+
+function startGame(): void {
+  audio.unlock();
+  playing = true;
+  titleScreen.classList.add('screen--hidden');
+  hud.classList.add('hud--visible');
+  showToast('<strong>Mission:</strong> recover all seven Gearbits');
+}
+
+function togglePause(): void { if (paused) resumeGame(); else pauseGame(); }
+function pauseGame(): void {
+  paused = true;
+  pauseScreen.classList.remove('screen--hidden');
+  byId('resume-button').focus();
+}
+function resumeGame(): void {
+  audio.unlock();
+  paused = false;
+  pauseScreen.classList.add('screen--hidden');
+  lastTime = performance.now();
+}
+
+function returnToTitle(): void {
+  paused = false;
+  playing = false;
+  pauseScreen.classList.add('screen--hidden');
+  hud.classList.remove('hud--visible');
+  titleScreen.classList.remove('screen--hidden');
+  byId('start-button').focus();
+}
+
+function frame(now: number): void {
+  const rawDelta = (now - lastTime) / 1000;
+  lastTime = now;
+  const delta = Math.min(rawDelta, 0.05);
+  elapsed += playing && !paused ? delta : 0;
+
+  pollGamepadPause();
+  if (playing && !paused) {
+    world.update(elapsed, delta);
+    challenges.update(elapsed, delta);
+    effects.update(delta);
+  }
+  if (playing && !paused && !won) updateGame(delta);
+  renderer.render(scene, camera);
+}
+
+function updateGame(delta: number): void {
+  dashCooldown = Math.max(0, dashCooldown - delta);
+  dashTimer = Math.max(0, dashTimer - delta);
+  damageCooldown = Math.max(0, damageCooldown - delta);
+  const gamepad = navigator.getGamepads?.()[0];
+  const padX = deadzone(gamepad?.axes[0] ?? 0);
+  const padY = deadzone(gamepad?.axes[1] ?? 0);
+  const gamepadJumpHeld = Boolean(gamepad?.buttons[0]?.pressed);
+  const gamepadDashHeld = Boolean(gamepad?.buttons[1]?.pressed);
+  if (gamepadDashHeld && !gamepadDashWasHeld) dashPressed = true;
+  const input: CharacterInput = {
+    moveX: clampAxis((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + padX),
+    moveY: clampAxis((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - padY),
+    jumpPressed: jumpPressed || (gamepadJumpHeld && !gamepadJumpWasHeld),
+    jumpHeld: keys.has('Space') || gamepadJumpHeld,
+    sprint: keys.has('ControlLeft') || Boolean(gamepad?.buttons[10]?.pressed),
+  };
+  jumpPressed = false;
+  gamepadJumpWasHeld = gamepadJumpHeld;
+  gamepadDashWasHeld = gamepadDashHeld;
+
+  if (gamepad) followCamera.applyLookAxis(new THREE.Vector2(deadzone(gamepad.axes[2] ?? 0), deadzone(gamepad.axes[3] ?? 0)), delta);
+  if (dashPressed && dashCooldown <= 0) triggerDash();
+  dashPressed = false;
+  if (dashTimer > 0) {
+    controller.velocity.x = dashDirection.x * 13;
+    controller.velocity.z = dashDirection.z * 13;
+  }
+
+  const motion = controller.update(delta, input, camera);
+  robot.update(delta, motion);
+  followCamera.update(delta);
+  checkCollectibles();
+  checkCheckpoint();
+  if (damageCooldown <= 0 && challenges.touchesHazard(robot.root.position.clone().add(new THREE.Vector3(0, 0.8, 0)))) hitHazard();
+  if (robot.root.position.y < -7) respawn();
+
+  charge.textContent = dashCooldown <= 0 ? 'READY' : `${dashCooldown.toFixed(1)}s`;
+  if (toastTimer > 0) {
+    toastTimer -= delta;
+    if (toastTimer <= 0) toast.classList.remove('toast--show');
+  }
+}
+
+function triggerDash(): void {
+  const forward = new THREE.Vector3();
+  camera.getWorldDirection(forward);
+  forward.y = 0.12;
+  forward.normalize();
+  dashDirection.copy(forward).setY(0).normalize();
+  controller.velocity.addScaledVector(forward, 7.5);
+  controller.velocity.y = Math.max(controller.velocity.y, 2.8);
+  dashTimer = 0.22;
+  dashCooldown = 2.4;
+  effects.burst(robot.root.position.clone().add(new THREE.Vector3(0, 1.1, 0)), 0x56fff0, 20);
+  effects.ring(robot.root.position.clone().add(new THREE.Vector3(0, 0.2, 0)), 0x5efff4);
+}
+
+function checkCollectibles(): void {
+  for (const collectible of world.collectibles) {
+    if (!collectible.object.visible || robot.root.position.distanceToSquared(collectible.object.position) > 2.25) continue;
+    if (!progression.collect(collectible.id)) continue;
+    collectible.object.visible = false;
+    audio.collect();
+    effects.burst(collectible.object.position.clone(), collectible.value > 1 ? 0xff7ef4 : 0xffe363, collectible.value > 1 ? 30 : 18);
+    const totals = progression.getTotals({ worldId: 'skygear-atoll' });
+    gearCount.textContent = `${totals.collected} / ${totals.available}`;
+    progressFill.style.width = `${(totals.collected / totals.available) * 100}%`;
+    showToast(collectible.value > 1 ? '<strong>Prismatic Gearbit!</strong> The summit answers.' : `<strong>Gearbit recovered</strong> · ${totals.available - totals.collected} remaining`);
+    if (totals.collected === totals.available) win();
+  }
+}
+
+function checkCheckpoint(): void {
+  const shrine = challenges.checkpointPosition;
+  if (checkpoint.equals(world.spawnPoint) && robot.root.position.distanceToSquared(shrine) < 16) {
+    checkpoint = shrine.clone();
+    audio.checkpoint();
+    effects.burst(checkpoint.clone().add(new THREE.Vector3(0, 1, 0)), 0x58fff4, 28);
+    showToast('<strong>Checkpoint online</strong> · Clockwork Workshop');
+  }
+}
+
+function hitHazard(): void {
+  damageCooldown = 1.5;
+  effects.burst(robot.root.position.clone().add(new THREE.Vector3(0, 1, 0)), 0xff4868, 26);
+  controller.teleport(checkpoint.clone().add(new THREE.Vector3(0, 0.6, 0)));
+  followCamera.update(0, true);
+  showToast('<strong>Hull breach!</strong> · Auto-repair complete');
+}
+
+function respawn(): void {
+  controller.teleport(checkpoint.clone().add(new THREE.Vector3(0, 0.5, 0)));
+  followCamera.update(0, true);
+  showToast('<strong>Auto-repaired</strong> · Back to the last beacon');
+}
+
+function win(): void {
+  won = true;
+  winScreen.classList.remove('screen--hidden');
+  effects.burst(robot.root.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0xffe363, 70);
+}
+
+function showToast(html: string): void {
+  toast.innerHTML = html;
+  toast.classList.add('toast--show');
+  toastTimer = 3.2;
+  window.setTimeout(() => {
+    if (toast.innerHTML === html) {
+      toast.classList.remove('toast--show');
+      toastTimer = 0;
+    }
+  }, 3200);
+}
+
+function resize(): void {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+function deadzone(value: number): number { return Math.abs(value) < 0.16 ? 0 : value; }
+function clampAxis(value: number): number { return THREE.MathUtils.clamp(value, -1, 1); }
+function byId(id: string): HTMLElement {
+  const element = document.getElementById(id);
+  if (!element) throw new Error(`Missing #${id}`);
+  return element;
+}
+
+function pollGamepadPause(): void {
+  const held = Boolean(navigator.getGamepads?.()[0]?.buttons[9]?.pressed);
+  if (held && !gamepadPauseWasHeld && playing && !won) togglePause();
+  gamepadPauseWasHeld = held;
+}
+
+function addSkyDome(target: THREE.Scene): void {
+  const material = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      zenith: { value: new THREE.Color(0x2b9bd8) },
+      horizon: { value: new THREE.Color(0xc9f4ff) },
+      sunset: { value: new THREE.Color(0xffe5a6) },
+    },
+    vertexShader: 'varying vec3 vWorld; void main(){ vec4 world=modelMatrix*vec4(position,1.0); vWorld=world.xyz; gl_Position=projectionMatrix*viewMatrix*world; }',
+    fragmentShader: 'varying vec3 vWorld; uniform vec3 zenith; uniform vec3 horizon; uniform vec3 sunset; void main(){ float h=normalize(vWorld).y; float t=smoothstep(-0.08,0.72,h); vec3 base=mix(horizon,zenith,t); float warm=pow(max(0.0,normalize(vWorld).x*0.5+0.5),5.0)*(1.0-t)*0.38; gl_FragColor=vec4(mix(base,sunset,warm),1.0); }',
+  });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(130, 32, 18), material);
+  dome.name = 'SkyDome';
+  target.add(dome);
+}
