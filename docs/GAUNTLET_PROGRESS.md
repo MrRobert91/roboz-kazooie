@@ -6,7 +6,7 @@
 - Working branch: `codex/roboznauts-gauntlet`.
 - Verified baseline: `41985fd4ebc4ea6712157aaa3ee64126fa0d2524`.
 - Remote at branch creation: identical to local baseline.
-- Current checkpoint: WP0 — deterministic replay and route validation, following acceptance of the bounded harness foundation.
+- Current checkpoint: WP0 — temporal fixed-step evidence and legitimate route validation.
 
 ## Checkpoint 0A — repository and quality baseline
 
@@ -142,3 +142,32 @@ The stored constrained headless Chromium sample measured approximately 1.77 aver
 ### Highest-priority gap
 
 The runtime still advances core simulation with variable render delta. The next Gauntlet package must make simulation reproducible before collision and content work can be trusted.
+
+## Checkpoint 0C — fixed-step and deterministic input foundation
+
+### Functional verdict
+
+Accepted after three independent review passes. The first implementation was rejected because replay bypassed production dash, camera, and live input timing. The second was rejected because camera obstruction still depended on renderer-updated transforms. The corrected runtime now uses one authoritative `stepSimulation` path with a 1/60-second clock, five-step catch-up bound, timestamped tick input, strict replay schema, and camera collision proxies synchronized inside the tick.
+
+### Verified corpus
+
+- Equivalent intermediate state at 30, 60, and 120 Hz schedules, deterministic jitter, and a two-second stall.
+- Movement, jump, dash, look, controller state, camera position/direction, event counts, and dash trajectory compared at 1e-6 unit-test tolerance.
+- Short jump pulse, non-retroactive catch-up edge, pause/blur/hidden reset, invalid replay rejection, and malformed-axis normalization.
+- Real world sampler plus an animated obstruction fixture that fails if transform synchronization becomes a no-op.
+- Final local gate: TypeScript pass, 5 files/20 tests pass, production build pass, QA markers absent.
+
+### Temporal verdict
+
+Rejected pending video and aligned frame traces. No claim is made yet about visible 30/60/120 smoothness, interpolation quality, post-resume pops, or catch-up presentation.
+
+### Remaining before this checkpoint is fully accepted
+
+- Preserve real QA-build video for 30/60/120 choreography with natural transitions.
+- Emit aligned per-frame traces and a comparison report.
+- Verify codec, dimensions, duration, hashes, source SHA, and clean-tree provenance.
+- Add interpolation or present evidence that last-state rendering meets the declared visual bar.
+
+### Highest-priority gap
+
+The simulation is deterministic in the tested corpus, but rendering still displays the latest 60 Hz authoritative pose without interpolation. Temporal evidence must expose whether that is acceptable at high-refresh presentation rates.

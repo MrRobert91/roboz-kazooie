@@ -1,4 +1,5 @@
 import type { WebGLRenderer } from 'three';
+import type { FixedStepSnapshot } from '../gameplay/fixedStepClock';
 
 export interface FrameTimeReport {
   sampleCount: number;
@@ -33,6 +34,7 @@ export interface RobozQaSnapshot {
   collected: number;
   available: number;
   frameTimes: FrameTimeReport;
+  simulation: FixedStepSnapshot;
   renderer: RendererInfoReport;
 }
 

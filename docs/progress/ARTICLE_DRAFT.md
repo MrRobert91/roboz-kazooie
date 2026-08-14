@@ -35,3 +35,13 @@ Six browser tests cover the foundation: title/start, a reset performance window,
 The harness exposed a real accessibility bug. The pause screen’s `visibility` transition prevented Resume from receiving focus when the overlay opened. The CSS now makes a screen visible immediately while delaying visibility only during fade-out, and the browser tests require a visible focus ring before capture.
 
 Headless Chromium rendered the Low preset at only about 1.77 measured FPS in its constrained software environment. That number is preserved rather than hidden, but it is not treated as a hardware performance verdict. A hardware-backed 1080p High run remains a separate gate.
+
+## Two rejections that made the clock honest
+
+The first fixed-step implementation looked convincing: 30, 60, and 120 Hz schedules ended at the same controller position. The independent critic rejected it because the replay fed precomputed inputs directly to the controller while production dash, camera look, and browser event timing lived elsewhere. A green synthetic model was not enough.
+
+The correction introduced a canonical tick input and one production `stepSimulation` path for movement, jump, dash, look, camera, world motion, and gameplay callbacks. Timestamped input events are assigned to their next legal simulation tick, so a current key press cannot leak backward into multiple catch-up ticks.
+
+That version was rejected again. Camera raycasts read `matrixWorld`, and those transforms had previously been refreshed by rendering rather than by simulation. At 30 Hz, two simulation ticks could share stale transforms; at 120 Hz, a render could refresh transforms without a tick. Explicit camera collision proxies and an in-tick transform synchronization seam removed that hidden render dependency and stopped decorative foliage, particles, pickups, and water from obstructing the camera.
+
+The bounded functional foundation now passes twenty unit tests and an independent production-preview browser run. Its visual-temporal gate remains deliberately red: numeric equivalence and still images cannot prove smooth motion. The next evidence package must preserve real videos and aligned frame traces before the checkpoint is described as visually accepted.

@@ -1,7 +1,18 @@
 import * as THREE from 'three';
 import './style.css';
-import { CharacterController, FollowCamera, HeightFieldCollisionWorld, ProgressionTracker, type CharacterInput } from './gameplay';
-import { applyRobozWorldSceneStyle, createRobozWorld } from './world';
+import {
+  CharacterController,
+  FixedStepClock,
+  FollowCamera,
+  HeightFieldCollisionWorld,
+  ProgressionTracker,
+  TickInputBuffer,
+  createSimulationState,
+  resetRuntimeTiming,
+  stepSimulation,
+  type SimulationStepContext,
+} from './gameplay';
+import { applyRobozWorldSceneStyle, createCameraCollisionProxies, createRobozWorld } from './world';
 import { GameAudio } from './game/Audio';
 import { Effects } from './game/Effects';
 import { Robot } from './game/Robot';
@@ -72,6 +83,8 @@ scene.add(new THREE.HemisphereLight(0xd9f8ff, 0x6c4a38, 1.15));
 const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.08, 180);
 const world = createRobozWorld({ camera, quality: qaLowQuality || window.devicePixelRatio > 2.2 ? 'low' : 'high' });
 scene.add(world.group);
+const cameraCollisionProxies = createCameraCollisionProxies(world.surfaces);
+cameraCollisionProxies.syncTransforms();
 
 const robot = new Robot();
 robot.root.position.copy(world.spawnPoint);
@@ -95,7 +108,7 @@ const controller = new CharacterController(robot.root, collisionWorld, {
 const followCamera = new FollowCamera(camera, { object: robot.root, focusOffset: new THREE.Vector3(0, 1.25, 0) }, {
   distance: 9.1,
   height: 0.5,
-  collisionObjects: () => [world.group],
+  collisionObjects: cameraCollisionProxies.objects,
 });
 followCamera.setOrbit(2.85, 0.22);
 followCamera.update(0, true);
@@ -104,24 +117,23 @@ const progression = new ProgressionTracker();
 progression.registerMany(world.collectibles.map((collectible) => ({ id: collectible.id, kind: 'gear', worldId: 'skygear-atoll', value: collectible.value, required: true })));
 
 const frameTimes = new FrameTimeSampler();
+const simulationClock = new FixedStepClock({ stepSeconds: 1 / 60, maxFrameSeconds: 0.25, maxSubSteps: 5 });
+const inputBuffer = new TickInputBuffer();
+const simulationState = createSimulationState();
 const keys = new Set<string>();
-let jumpPressed = false;
-let dashPressed = false;
-let dashCooldown = 0;
 let playing = false;
 let paused = false;
 let won = false;
 let checkpoint = world.spawnPoint.clone();
 let lastTime = performance.now();
-let elapsed = 0;
 let toastTimer = 0;
-let damageCooldown = 0;
 let gamepadJumpWasHeld = false;
 let gamepadDashWasHeld = false;
 let gamepadPauseWasHeld = false;
-let dashTimer = 0;
 let qaFrozen = false;
-const dashDirection = new THREE.Vector3();
+let currentTickEndTimestampSeconds: number | undefined;
+simulationClock.resetAccumulator(lastTime / 1000);
+inputBuffer.clear(lastTime / 1000);
 
 const titleScreen = byId('title-screen');
 const pauseScreen = byId('pause-screen');
@@ -131,6 +143,22 @@ const toast = byId('toast');
 const gearCount = byId('gear-count');
 const progressFill = byId('progress-fill');
 const charge = byId('charge');
+const simulationContext: SimulationStepContext = {
+  controller,
+  camera,
+  followCamera,
+  actor: robot.root,
+  updateWorld: (elapsedSeconds, stepSeconds) => world.update(elapsedSeconds, stepSeconds),
+  updateChallenges: (elapsedSeconds, stepSeconds) => challenges.update(elapsedSeconds, stepSeconds),
+  syncCollisionTransforms: () => cameraCollisionProxies.syncTransforms(),
+  updateEffects: (stepSeconds) => effects.update(stepSeconds),
+  updateActor: (stepSeconds, motion) => robot.update(stepSeconds, motion),
+  afterMotion: (stepSeconds) => afterSimulationMotion(stepSeconds),
+  onDash: () => {
+    effects.burst(robot.root.position.clone().add(new THREE.Vector3(0, 1.1, 0)), 0x56fff0, 20);
+    effects.ring(robot.root.position.clone().add(new THREE.Vector3(0, 0.2, 0)), 0x5efff4);
+  },
+};
 
 byId('start-button').addEventListener('click', startGame);
 byId('resume-button').addEventListener('click', resumeGame);
@@ -145,25 +173,34 @@ window.addEventListener('keydown', (event) => {
   }
   if (!playing || paused || won) return;
   keys.add(event.code);
+  const timestampSeconds = eventTimestampSeconds(event);
+  queueHeldInput(timestampSeconds);
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) event.preventDefault();
-  if (event.code === 'Space' && !event.repeat) jumpPressed = true;
-  if ((event.code === 'KeyF' || event.code === 'ShiftLeft') && !event.repeat) dashPressed = true;
+  if (event.code === 'Space' && !event.repeat) inputBuffer.enqueuePressed(timestampSeconds, 'jump');
+  if ((event.code === 'KeyF' || event.code === 'ShiftLeft') && !event.repeat) inputBuffer.enqueuePressed(timestampSeconds, 'dash');
 });
-window.addEventListener('keyup', (event) => keys.delete(event.code));
-window.addEventListener('blur', clearMovementInput);
+window.addEventListener('keyup', (event) => {
+  keys.delete(event.code);
+  if (playing && !paused && !won) queueHeldInput(eventTimestampSeconds(event));
+});
+window.addEventListener('blur', suspendTransientRuntime);
 window.addEventListener('mousemove', (event) => {
   if (!playing || paused) return;
-  if (event.buttons === 1) followCamera.applyLookDelta(event.movementX, event.movementY);
+  if (event.buttons === 1) inputBuffer.enqueueLookDelta(eventTimestampSeconds(event), event.movementX, event.movementY);
 });
 
 window.addEventListener('resize', resize);
-document.addEventListener('visibilitychange', () => { lastTime = performance.now(); clearMovementInput(); });
+document.addEventListener('visibilitychange', () => {
+  lastTime = performance.now();
+  suspendTransientRuntime();
+});
 if (qaEnabled) installQaApi();
 renderer.setAnimationLoop(frame);
 
 function startGame(): void {
   audio.unlock();
   playing = true;
+  suspendTransientRuntime();
   titleScreen.classList.add('screen--hidden');
   hud.classList.add('hud--visible');
   showToast('<strong>Mission:</strong> recover all seven Gearbits');
@@ -172,7 +209,7 @@ function startGame(): void {
 function togglePause(): void { if (paused) resumeGame(); else pauseGame(); }
 function pauseGame(): void {
   paused = true;
-  clearMovementInput();
+  suspendTransientRuntime();
   pauseScreen.classList.remove('screen--hidden');
   window.requestAnimationFrame(() => byId('resume-button').focus());
 }
@@ -181,12 +218,13 @@ function resumeGame(): void {
   paused = false;
   pauseScreen.classList.add('screen--hidden');
   lastTime = performance.now();
+  resetRuntimeTiming(simulationClock, inputBuffer, lastTime / 1000);
 }
 
 function returnToTitle(): void {
   paused = false;
   playing = false;
-  clearMovementInput();
+  suspendTransientRuntime();
   pauseScreen.classList.add('screen--hidden');
   hud.classList.remove('hud--visible');
   titleScreen.classList.remove('screen--hidden');
@@ -197,75 +235,36 @@ function frame(now: number): void {
   const rawDelta = (now - lastTime) / 1000;
   lastTime = now;
   if (qaEnabled) frameTimes.record(rawDelta * 1000);
-  const delta = Math.min(rawDelta, 0.05);
-  elapsed += playing && !paused && !qaFrozen ? delta : 0;
 
   pollGamepadPause();
-  if (playing && !paused && !qaFrozen) {
-    world.update(elapsed, delta);
-    challenges.update(elapsed, delta);
-    effects.update(delta);
+  if (playing && !paused && !qaFrozen && !document.hidden) {
+    pollGamepadInput(now / 1000);
+    simulationClock.advance(rawDelta, (fixedDelta, _tickIndex, tickEndTimestampSeconds) => {
+      currentTickEndTimestampSeconds = tickEndTimestampSeconds;
+      try {
+        const input = inputBuffer.consume(tickEndTimestampSeconds);
+        stepSimulation(simulationState, input, simulationContext, fixedDelta, !won);
+      } finally {
+        currentTickEndTimestampSeconds = undefined;
+      }
+    });
+  } else {
+    simulationClock.resetAccumulator(now / 1000);
   }
-  if (playing && !paused && !won && !qaFrozen) updateGame(delta);
   renderer.render(scene, camera);
 }
 
-function updateGame(delta: number): void {
-  dashCooldown = Math.max(0, dashCooldown - delta);
-  dashTimer = Math.max(0, dashTimer - delta);
-  damageCooldown = Math.max(0, damageCooldown - delta);
-  const gamepad = navigator.getGamepads?.()[0];
-  const padX = deadzone(gamepad?.axes[0] ?? 0);
-  const padY = deadzone(gamepad?.axes[1] ?? 0);
-  const gamepadJumpHeld = Boolean(gamepad?.buttons[0]?.pressed);
-  const gamepadDashHeld = Boolean(gamepad?.buttons[1]?.pressed);
-  if (gamepadDashHeld && !gamepadDashWasHeld) dashPressed = true;
-  const input: CharacterInput = {
-    moveX: clampAxis((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + padX),
-    moveY: clampAxis((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - padY),
-    jumpPressed: jumpPressed || (gamepadJumpHeld && !gamepadJumpWasHeld),
-    jumpHeld: keys.has('Space') || gamepadJumpHeld,
-    sprint: keys.has('ControlLeft') || Boolean(gamepad?.buttons[10]?.pressed),
-  };
-  jumpPressed = false;
-  gamepadJumpWasHeld = gamepadJumpHeld;
-  gamepadDashWasHeld = gamepadDashHeld;
-
-  if (gamepad) followCamera.applyLookAxis(new THREE.Vector2(deadzone(gamepad.axes[2] ?? 0), deadzone(gamepad.axes[3] ?? 0)), delta);
-  if (dashPressed && dashCooldown <= 0) triggerDash();
-  dashPressed = false;
-  if (dashTimer > 0) {
-    controller.velocity.x = dashDirection.x * 13;
-    controller.velocity.z = dashDirection.z * 13;
-  }
-
-  const motion = controller.update(delta, input, camera);
-  robot.update(delta, motion);
-  followCamera.update(delta);
+function afterSimulationMotion(delta: number): void {
   checkCollectibles();
   checkCheckpoint();
-  if (damageCooldown <= 0 && challenges.touchesHazard(robot.root.position.clone().add(new THREE.Vector3(0, 0.8, 0)))) hitHazard();
+  if (simulationState.damageCooldownSeconds <= 0 && challenges.touchesHazard(robot.root.position.clone().add(new THREE.Vector3(0, 0.8, 0)))) hitHazard();
   if (robot.root.position.y < -7) respawn();
 
-  charge.textContent = dashCooldown <= 0 ? 'READY' : `${dashCooldown.toFixed(1)}s`;
+  charge.textContent = simulationState.dashCooldownSeconds <= 0 ? 'READY' : `${simulationState.dashCooldownSeconds.toFixed(1)}s`;
   if (toastTimer > 0) {
     toastTimer -= delta;
     if (toastTimer <= 0) toast.classList.remove('toast--show');
   }
-}
-
-function triggerDash(): void {
-  const forward = new THREE.Vector3();
-  camera.getWorldDirection(forward);
-  forward.y = 0.12;
-  forward.normalize();
-  dashDirection.copy(forward).setY(0).normalize();
-  controller.velocity.addScaledVector(forward, 7.5);
-  controller.velocity.y = Math.max(controller.velocity.y, 2.8);
-  dashTimer = 0.22;
-  dashCooldown = 2.4;
-  effects.burst(robot.root.position.clone().add(new THREE.Vector3(0, 1.1, 0)), 0x56fff0, 20);
-  effects.ring(robot.root.position.clone().add(new THREE.Vector3(0, 0.2, 0)), 0x5efff4);
 }
 
 function checkCollectibles(): void {
@@ -294,7 +293,7 @@ function checkCheckpoint(): void {
 }
 
 function hitHazard(): void {
-  damageCooldown = 1.5;
+  simulationState.damageCooldownSeconds = 1.5;
   effects.burst(robot.root.position.clone().add(new THREE.Vector3(0, 1, 0)), 0xff4868, 26);
   controller.teleport(checkpoint.clone().add(new THREE.Vector3(0, 0.6, 0)));
   followCamera.update(0, true);
@@ -309,7 +308,8 @@ function respawn(): void {
 
 function win(): void {
   won = true;
-  clearMovementInput();
+  if (currentTickEndTimestampSeconds === undefined) suspendTransientRuntime();
+  else clearMovementInput(currentTickEndTimestampSeconds);
   winScreen.classList.remove('screen--hidden');
   effects.burst(robot.root.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0xffe363, 70);
 }
@@ -347,13 +347,48 @@ function pollGamepadPause(): void {
   gamepadPauseWasHeld = held;
 }
 
-function clearMovementInput(): void {
+function pollGamepadInput(timestampSeconds: number): void {
+  const gamepad = navigator.getGamepads?.()[0];
+  const jumpHeld = Boolean(gamepad?.buttons[0]?.pressed);
+  const dashHeld = Boolean(gamepad?.buttons[1]?.pressed);
+  if (jumpHeld && !gamepadJumpWasHeld) inputBuffer.enqueuePressed(timestampSeconds, 'jump');
+  if (dashHeld && !gamepadDashWasHeld) inputBuffer.enqueuePressed(timestampSeconds, 'dash');
+  gamepadJumpWasHeld = jumpHeld;
+  gamepadDashWasHeld = dashHeld;
+  queueHeldInput(timestampSeconds, gamepad);
+}
+
+function queueHeldInput(timestampSeconds: number, gamepad = navigator.getGamepads?.()[0]): void {
+  const padX = deadzone(gamepad?.axes[0] ?? 0);
+  const padY = deadzone(gamepad?.axes[1] ?? 0);
+  inputBuffer.enqueueHeld(timestampSeconds, {
+    moveX: clampAxis((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + padX),
+    moveY: clampAxis((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - padY),
+    jumpHeld: keys.has('Space') || Boolean(gamepad?.buttons[0]?.pressed),
+    sprint: keys.has('ControlLeft') || Boolean(gamepad?.buttons[10]?.pressed),
+    lookAxisX: deadzone(gamepad?.axes[2] ?? 0),
+    lookAxisY: deadzone(gamepad?.axes[3] ?? 0),
+  });
+}
+
+function clearMovementInput(timestampSeconds = performance.now() / 1000): void {
   keys.clear();
-  jumpPressed = false;
-  dashPressed = false;
+  inputBuffer.clear(timestampSeconds);
   const gamepad = navigator.getGamepads?.()[0];
   gamepadJumpWasHeld = Boolean(gamepad?.buttons[0]?.pressed);
   gamepadDashWasHeld = Boolean(gamepad?.buttons[1]?.pressed);
+}
+
+function suspendTransientRuntime(): void {
+  lastTime = performance.now();
+  const timestampSeconds = lastTime / 1000;
+  resetRuntimeTiming(simulationClock, inputBuffer, timestampSeconds);
+  clearMovementInput(timestampSeconds);
+}
+
+function eventTimestampSeconds(event: Event): number {
+  const timestamp = event.timeStamp > performance.timeOrigin ? event.timeStamp - performance.timeOrigin : event.timeStamp;
+  return timestamp / 1000;
 }
 
 function installQaApi(): void {
@@ -365,23 +400,25 @@ function installQaApi(): void {
       return {
         state,
         frozen: qaFrozen,
-        elapsedSeconds: elapsed,
+        elapsedSeconds: simulationState.elapsedSeconds,
         playerPosition: robot.root.position.toArray(),
         playerVelocity: motion.velocity.toArray(),
         grounded: motion.grounded,
         collected: totals.collected,
         available: totals.available,
         frameTimes: frameTimes.snapshot(),
+        simulation: simulationClock.snapshot(),
         renderer: readRendererInfo(renderer),
       };
     },
     freeze: () => {
       qaFrozen = true;
-      clearMovementInput();
+      suspendTransientRuntime();
     },
     unfreeze: () => {
       qaFrozen = false;
       lastTime = performance.now();
+      resetRuntimeTiming(simulationClock, inputBuffer, lastTime / 1000);
     },
     resetFrameMetrics: () => frameTimes.reset(),
     activateCheckpoint: () => {

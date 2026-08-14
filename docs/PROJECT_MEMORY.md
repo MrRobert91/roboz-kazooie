@@ -51,4 +51,4 @@ RobozNauts evolves the existing Roboz Kazooie Three.js prototype into an origina
 
 ## Next action
 
-Continue WP0 with a fixed-step runtime and deterministic input replay at 30, 60, and 120 Hz render schedules, followed by a legitimate input-driven route-completion check. Do not replace collision until that simulation contract is proven.
+Complete temporal acceptance of the fixed-step foundation: QA-build videos and aligned frame traces for 30, 60, and 120 Hz schedules, including pause/resume and bounded catch-up. Then add a legitimate input-driven route-completion check. Do not replace player collision until those WP0 contracts are proven.
