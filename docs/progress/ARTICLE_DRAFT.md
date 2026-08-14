@@ -23,3 +23,15 @@ The first visual review was deliberately unforgiving. At 1280×720 and 1920×108
 On 2026-08-14, the lead reproduced a clean TypeScript check, six passing Vitest tests, and a production Vite build. The main JavaScript bundle measured 538.09 kB raw and 139.91 kB gzip and triggered Vite’s chunk-size warning. Docker Desktop’s Linux engine was unavailable, so no local container pass is claimed.
 
 The next update will document the reproducible browser harness and the first fixed defects with fresh runtime captures.
+
+## A browser gate that failed before it helped
+
+The first Playwright harness was not accepted on its initial implementation. It tested Vite’s development server, depended on a remote Google Fonts request, missed Space/F input leakage, and produced screenshots without proving the post-resume state. Independent critics rejected it.
+
+The corrected harness now builds a QA-specific production bundle and serves `dist` through the preview server. The ordinary production build does not enable QA controls; the QA build additionally requires an explicit query opt-in. Baloo 2 and Nunito are packaged locally with their OFL licenses, and browser health reports failed requests with URLs and resource types.
+
+Six browser tests cover the foundation: title/start, a reset performance window, pause/resume focus, blur cleanup, isolation of title/pause actions, a clearly labelled synthetic lifecycle route, and absence of the QA API without opt-in. Two additional tests generate title, gameplay, pause, and stable post-resume captures at 1280×720 and 1920×1080 with hashes and environment metadata.
+
+The harness exposed a real accessibility bug. The pause screen’s `visibility` transition prevented Resume from receiving focus when the overlay opened. The CSS now makes a screen visible immediately while delaying visibility only during fade-out, and the browser tests require a visible focus ring before capture.
+
+Headless Chromium rendered the Low preset at only about 1.77 measured FPS in its constrained software environment. That number is preserved rather than hidden, but it is not treated as a hardware performance verdict. A hardware-backed 1080p High run remains a separate gate.

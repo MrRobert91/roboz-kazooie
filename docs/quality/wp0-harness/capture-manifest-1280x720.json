@@ -1,0 +1,33 @@
+{
+  "source": {
+    "gitSha": "4d6085ee8652c26d5b197e2b742a6fa8ffc69cc5",
+    "gitDirty": true
+  },
+  "command": "npm.cmd run capture:e2e",
+  "browser": {
+    "name": "chromium",
+    "version": "151.0.7922.34"
+  },
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "files": [
+    {
+      "name": "title-1280x720.png",
+      "sha256": "de2192ccee37ca346ad05ba76891797ef52b8f3e9f753e0ac7f4bed366e41384"
+    },
+    {
+      "name": "gameplay-1280x720.png",
+      "sha256": "852294684525e15465a9f7cc9e30d9d9b6804d258e444a975f6f9863b62f7e46"
+    },
+    {
+      "name": "pause-1280x720.png",
+      "sha256": "38de2f9ae9242cc9e14f6c2fe99aa13e5a16fd300414360f3cddcf0f96a70557"
+    },
+    {
+      "name": "resumed-1280x720.png",
+      "sha256": "852294684525e15465a9f7cc9e30d9d9b6804d258e444a975f6f9863b62f7e46"
+    }
+  ]
+}

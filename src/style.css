@@ -1,4 +1,9 @@
-@import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@600;700;800&display=swap');
+@import '@fontsource/baloo-2/latin-600.css';
+@import '@fontsource/baloo-2/latin-700.css';
+@import '@fontsource/baloo-2/latin-800.css';
+@import '@fontsource/nunito/latin-600.css';
+@import '@fontsource/nunito/latin-700.css';
+@import '@fontsource/nunito/latin-800.css';
 
 :root { color: #fff9e9; font-family: 'Nunito', system-ui, sans-serif; font-synthesis: none; }
 * { box-sizing: border-box; }
@@ -6,8 +11,8 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; backg
 button { font: inherit; }
 canvas { display: block; width: 100%; height: 100%; }
 
-.screen { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; transition: opacity .7s ease, visibility .7s; }
-.screen--hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+.screen { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; transition: opacity .7s ease, visibility 0s; }
+.screen--hidden { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .7s ease, visibility 0s linear .7s; }
 .title-screen { background: linear-gradient(90deg, rgba(3,20,31,.96) 0%, rgba(3,20,31,.7) 35%, rgba(3,20,31,.08) 68%), url('/key-art.png') center/cover; }
 .title-content { position: absolute; left: clamp(28px, 7vw, 110px); top: 50%; translate: 0 -50%; width: min(560px, 46vw); }
 .eyebrow { margin: 0 0 8px; color: #66f4ec; font-weight: 800; letter-spacing: .28em; text-transform: uppercase; font-size: 12px; }

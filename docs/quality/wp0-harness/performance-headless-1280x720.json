@@ -1,0 +1,31 @@
+{
+  "source": {
+    "gitSha": "4d6085ee8652c26d5b197e2b742a6fa8ffc69cc5",
+    "gitDirty": true,
+    "actualWorkers": 1
+  },
+  "command": "npm.cmd run test:e2e",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "frameTimes": {
+    "sampleCount": 8,
+    "averageMs": 564.56,
+    "medianMs": 566.65,
+    "p95Ms": 594.19,
+    "worstMs": 600,
+    "estimatedFps": 1.77,
+    "onePercentLowFps": 1.67
+  },
+  "renderer": {
+    "frame": 38,
+    "calls": 308,
+    "triangles": 31348,
+    "points": 100,
+    "lines": 0,
+    "geometries": 191,
+    "textures": 6,
+    "programs": 25
+  }
+}

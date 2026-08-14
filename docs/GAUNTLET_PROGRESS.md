@@ -6,7 +6,7 @@
 - Working branch: `codex/roboznauts-gauntlet`.
 - Verified baseline: `41985fd4ebc4ea6712157aaa3ee64126fa0d2524`.
 - Remote at branch creation: identical to local baseline.
-- Current checkpoint: WP0 — baseline and quality harness.
+- Current checkpoint: WP0 — deterministic replay and route validation, following acceptance of the bounded harness foundation.
 
 ## Checkpoint 0A — repository and quality baseline
 
@@ -93,3 +93,52 @@ The honest independent agent-proxy visual score is 3.4/10 against a 9.0/10 abstr
 ### Highest-priority gap
 
 The game has no reproducible browser/playthrough harness. Without it, every later claim about feel, reachability, visuals, accessibility, or performance is fragile.
+
+## Checkpoint 0B — bounded browser harness foundation
+
+### Accepted scope
+
+WP0 harness foundation accepted: production-preview browser health, opt-in QA telemetry, and synthetic lifecycle regression coverage are operational. This does not close WP0 and does not prove a complete playthrough, deterministic simulation, or target-hardware performance.
+
+### Implemented
+
+- Added a Playwright gate against a QA-specific production build served from `dist`.
+- Kept QA controls absent from the ordinary production bundle and unavailable without explicit query opt-in.
+- Added browser health diagnostics for console, page, HTTP, request, script, and stylesheet failures.
+- Added bounded telemetry, stable freeze/reset controls, and clearly named synthetic checkpoint, damage, and victory hooks.
+- Fixed queued gameplay actions from title/pause, blur and visibility cleanup, pause focus, and screen-transition visibility.
+- Replaced runtime Google Fonts requests with packaged Baloo 2 and Nunito files and retained their OFL licenses.
+- Generated hashed captures at 1280×720 and 1920×1080 for title, gameplay, pause, and resumed gameplay.
+
+### Canonical validation
+
+| Check | Result |
+| --- | --- |
+| `npm.cmd run typecheck` | Pass |
+| `npm.cmd test` | Pass; 3 files, 8 tests |
+| `npm.cmd run build` | Pass; QA API absent; JS 539.41 kB raw / 140.43 kB gzip |
+| Lead Playwright functional suite | Pass; 6/6 |
+| Independent Playwright rerun | Pass; 6/6, zero retries, 159.3 seconds |
+| Capture suite | Pass; 2/2 viewport cases and 8 verified PNG hashes |
+| Independent functional review | Accepted; zero P0/P1 in bounded scope |
+| Independent visual review | Accepted; zero P0/P1 in bounded evidence scope |
+| Docker build | Unavailable; Docker Desktop Linux engine was not running |
+
+The production build still emits Vite's large-chunk warning.
+
+### Performance evidence boundary
+
+The stored constrained headless Chromium sample measured approximately 1.77 average FPS and 1.67 1%-low FPS; the independent rerun measured approximately 1.85 and 1.71 FPS. These software-rendered Low-preset measurements are diagnostic evidence, not a target-hardware pass or a gameplay quality claim.
+
+### Remaining before WP0 closes
+
+- Implement a fixed-step simulation contract and deterministic input replay at 30, 60, and 120 Hz render schedules.
+- Validate a legitimate authored route from title to victory without synthetic lifecycle shortcuts.
+- Capture video for temporal interaction and transition review.
+- Run 1920×1080 High on declared hardware and record frame-time/resource budgets.
+- Split or budget the production bundle.
+- Produce clean-tree evidence with richer environment metadata.
+
+### Highest-priority gap
+
+The runtime still advances core simulation with variable render delta. The next Gauntlet package must make simulation reproducible before collision and content work can be trusted.

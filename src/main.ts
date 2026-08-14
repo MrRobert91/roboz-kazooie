@@ -6,9 +6,13 @@ import { GameAudio } from './game/Audio';
 import { Effects } from './game/Effects';
 import { Robot } from './game/Robot';
 import { Challenges } from './game/Challenges';
+import { FrameTimeSampler, readRendererInfo, type QaGameState } from './qa/qualityProbe';
 
 const app = document.querySelector<HTMLElement>('#app');
 if (!app) throw new Error('Missing #app mount point.');
+const urlParameters = new URLSearchParams(window.location.search);
+const qaEnabled = import.meta.env.VITE_ENABLE_QA === 'true' && urlParameters.get('qa') === '1';
+const qaLowQuality = qaEnabled && urlParameters.get('quality') === 'low';
 
 app.innerHTML = `
   <section class="screen title-screen" id="title-screen" aria-labelledby="game-title">
@@ -52,7 +56,7 @@ app.innerHTML = `
   </div>`;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+renderer.setPixelRatio(qaLowQuality ? 1 : Math.min(window.devicePixelRatio, 1.75));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -66,7 +70,7 @@ applyRobozWorldSceneStyle(scene);
 addSkyDome(scene);
 scene.add(new THREE.HemisphereLight(0xd9f8ff, 0x6c4a38, 1.15));
 const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.08, 180);
-const world = createRobozWorld({ camera, quality: window.devicePixelRatio > 2.2 ? 'low' : 'high' });
+const world = createRobozWorld({ camera, quality: qaLowQuality || window.devicePixelRatio > 2.2 ? 'low' : 'high' });
 scene.add(world.group);
 
 const robot = new Robot();
@@ -99,6 +103,7 @@ followCamera.update(0, true);
 const progression = new ProgressionTracker();
 progression.registerMany(world.collectibles.map((collectible) => ({ id: collectible.id, kind: 'gear', worldId: 'skygear-atoll', value: collectible.value, required: true })));
 
+const frameTimes = new FrameTimeSampler();
 const keys = new Set<string>();
 let jumpPressed = false;
 let dashPressed = false;
@@ -115,6 +120,7 @@ let gamepadJumpWasHeld = false;
 let gamepadDashWasHeld = false;
 let gamepadPauseWasHeld = false;
 let dashTimer = 0;
+let qaFrozen = false;
 const dashDirection = new THREE.Vector3();
 
 const titleScreen = byId('title-screen');
@@ -133,21 +139,26 @@ byId('title-button').addEventListener('click', returnToTitle);
 byId('restart-button').addEventListener('click', () => window.location.reload());
 
 window.addEventListener('keydown', (event) => {
+  if (event.code === 'Escape' && !event.repeat && playing && !won) {
+    togglePause();
+    return;
+  }
+  if (!playing || paused || won) return;
   keys.add(event.code);
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) event.preventDefault();
   if (event.code === 'Space' && !event.repeat) jumpPressed = true;
   if ((event.code === 'KeyF' || event.code === 'ShiftLeft') && !event.repeat) dashPressed = true;
-  if (event.code === 'Escape' && !event.repeat && playing && !won) togglePause();
 });
 window.addEventListener('keyup', (event) => keys.delete(event.code));
-window.addEventListener('blur', () => keys.clear());
+window.addEventListener('blur', clearMovementInput);
 window.addEventListener('mousemove', (event) => {
   if (!playing || paused) return;
   if (event.buttons === 1) followCamera.applyLookDelta(event.movementX, event.movementY);
 });
 
 window.addEventListener('resize', resize);
-document.addEventListener('visibilitychange', () => { lastTime = performance.now(); keys.clear(); });
+document.addEventListener('visibilitychange', () => { lastTime = performance.now(); clearMovementInput(); });
+if (qaEnabled) installQaApi();
 renderer.setAnimationLoop(frame);
 
 function startGame(): void {
@@ -161,8 +172,9 @@ function startGame(): void {
 function togglePause(): void { if (paused) resumeGame(); else pauseGame(); }
 function pauseGame(): void {
   paused = true;
+  clearMovementInput();
   pauseScreen.classList.remove('screen--hidden');
-  byId('resume-button').focus();
+  window.requestAnimationFrame(() => byId('resume-button').focus());
 }
 function resumeGame(): void {
   audio.unlock();
@@ -174,25 +186,27 @@ function resumeGame(): void {
 function returnToTitle(): void {
   paused = false;
   playing = false;
+  clearMovementInput();
   pauseScreen.classList.add('screen--hidden');
   hud.classList.remove('hud--visible');
   titleScreen.classList.remove('screen--hidden');
-  byId('start-button').focus();
+  window.requestAnimationFrame(() => byId('start-button').focus());
 }
 
 function frame(now: number): void {
   const rawDelta = (now - lastTime) / 1000;
   lastTime = now;
+  if (qaEnabled) frameTimes.record(rawDelta * 1000);
   const delta = Math.min(rawDelta, 0.05);
-  elapsed += playing && !paused ? delta : 0;
+  elapsed += playing && !paused && !qaFrozen ? delta : 0;
 
   pollGamepadPause();
-  if (playing && !paused) {
+  if (playing && !paused && !qaFrozen) {
     world.update(elapsed, delta);
     challenges.update(elapsed, delta);
     effects.update(delta);
   }
-  if (playing && !paused && !won) updateGame(delta);
+  if (playing && !paused && !won && !qaFrozen) updateGame(delta);
   renderer.render(scene, camera);
 }
 
@@ -295,6 +309,7 @@ function respawn(): void {
 
 function win(): void {
   won = true;
+  clearMovementInput();
   winScreen.classList.remove('screen--hidden');
   effects.burst(robot.root.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0xffe363, 70);
 }
@@ -314,7 +329,7 @@ function showToast(html: string): void {
 function resize(): void {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  renderer.setPixelRatio(qaLowQuality ? 1 : Math.min(window.devicePixelRatio, 1.75));
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
 
@@ -330,6 +345,52 @@ function pollGamepadPause(): void {
   const held = Boolean(navigator.getGamepads?.()[0]?.buttons[9]?.pressed);
   if (held && !gamepadPauseWasHeld && playing && !won) togglePause();
   gamepadPauseWasHeld = held;
+}
+
+function clearMovementInput(): void {
+  keys.clear();
+  jumpPressed = false;
+  dashPressed = false;
+  const gamepad = navigator.getGamepads?.()[0];
+  gamepadJumpWasHeld = Boolean(gamepad?.buttons[0]?.pressed);
+  gamepadDashWasHeld = Boolean(gamepad?.buttons[1]?.pressed);
+}
+
+function installQaApi(): void {
+  window.__ROBOZ_QA__ = {
+    snapshot: () => {
+      const motion = controller.snapshot();
+      const totals = progression.getTotals({ worldId: 'skygear-atoll' });
+      const state: QaGameState = won ? 'victory' : paused ? 'paused' : playing ? 'playing' : 'title';
+      return {
+        state,
+        frozen: qaFrozen,
+        elapsedSeconds: elapsed,
+        playerPosition: robot.root.position.toArray(),
+        playerVelocity: motion.velocity.toArray(),
+        grounded: motion.grounded,
+        collected: totals.collected,
+        available: totals.available,
+        frameTimes: frameTimes.snapshot(),
+        renderer: readRendererInfo(renderer),
+      };
+    },
+    freeze: () => {
+      qaFrozen = true;
+      clearMovementInput();
+    },
+    unfreeze: () => {
+      qaFrozen = false;
+      lastTime = performance.now();
+    },
+    resetFrameMetrics: () => frameTimes.reset(),
+    activateCheckpoint: () => {
+      controller.teleport(challenges.checkpointPosition.clone());
+      checkCheckpoint();
+    },
+    triggerDamage: () => hitHazard(),
+    triggerVictory: () => win(),
+  };
 }
 
 function addSkyDome(target: THREE.Scene): void {
